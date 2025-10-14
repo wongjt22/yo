@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,88 +8,177 @@ import { HabitCard } from "@/components/HabitCard";
 import { MotivationalMessage } from "@/components/MotivationalMessage";
 import { AddHabitForm } from "@/components/AddHabitForm";
 import { Calendar, TrendingUp } from "lucide-react";
-import type { Habit, Completion } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import type { Habit, Completion, InsertHabit, InsertCompletion } from "@shared/schema";
 
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<"all" | "daily" | "weekly">("all");
   const [showAddForm, setShowAddForm] = useState(false);
+  const { toast } = useToast();
 
-  // Mock data for now - will be replaced with real API calls
-  const mockHabits: Habit[] = [
-    {
-      id: "1",
-      name: "Drink 8 glasses of water",
-      description: "Stay hydrated throughout the day",
-      frequency: "daily",
-      createdAt: new Date("2024-01-01")
-    },
-    {
-      id: "2", 
-      name: "Exercise for 30 minutes",
-      description: "Get some physical activity",
-      frequency: "daily",
-      createdAt: new Date("2024-01-01")
-    },
-    {
-      id: "3",
-      name: "Read for 1 hour",
-      description: "Read books or articles",
-      frequency: "weekly", 
-      createdAt: new Date("2024-01-01")
-    }
-  ];
+  // Fetch habits and completions
+  const { data: habitsData, isLoading: habitsLoading } = useQuery({
+    queryKey: ["/api/habits-with-completions"],
+    staleTime: 1000 * 60 * 5, // 5 minutes
+  });
 
-  const mockCompletions: Completion[] = [
-    {
-      id: "c1",
-      habitId: "1",
-      completionDate: new Date().toISOString().split('T')[0],
-      createdAt: new Date()
+  // Fetch stats
+  const { data: stats, isLoading: statsLoading } = useQuery({
+    queryKey: ["/api/stats"],
+    staleTime: 1000 * 60 * 1, // 1 minute
+  });
+
+  const habits = (habitsData as any)?.habits || [];
+  const completions = (habitsData as any)?.completions || [];
+
+  // Create habit mutation
+  const createHabitMutation = useMutation({
+    mutationFn: async (data: InsertHabit) => {
+      const response = await fetch("/api/habits", {
+        method: "POST",
+        body: JSON.stringify(data),
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+      if (!response.ok) {
+        throw new Error("Failed to create habit");
+      }
+      return response.json();
     },
-    {
-      id: "c2", 
-      habitId: "2",
-      completionDate: new Date().toISOString().split('T')[0],
-      createdAt: new Date()
-    }
-  ];
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/habits-with-completions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      setShowAddForm(false);
+      toast({
+        title: "Success",
+        description: "Habit created successfully!",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to create habit",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Delete habit mutation
+  const deleteHabitMutation = useMutation({
+    mutationFn: async (habitId: string) => {
+      const response = await fetch(`/api/habits/${habitId}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        throw new Error("Failed to delete habit");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/habits-with-completions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({
+        title: "Success",
+        description: "Habit deleted successfully!",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete habit",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Toggle completion mutation
+  const toggleCompletionMutation = useMutation({
+    mutationFn: async ({ habitId, date, completed }: { habitId: string; date: string; completed: boolean }) => {
+      if (completed) {
+        // Create completion
+        const response = await fetch("/api/completions", {
+          method: "POST",
+          body: JSON.stringify({ habitId, completionDate: date }),
+          headers: {
+            "Content-Type": "application/json",
+          },
+        });
+        if (!response.ok) {
+          throw new Error("Failed to create completion");
+        }
+        return response.json();
+      } else {
+        // Delete completion
+        const response = await fetch(`/api/completions?habit_id=${habitId}&date=${date}`, {
+          method: "DELETE",
+        });
+        if (!response.ok) {
+          throw new Error("Failed to delete completion");
+        }
+        return response.json();
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/habits-with-completions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update completion",
+        variant: "destructive",
+      });
+    },
+  });
 
   // Filter habits based on active tab
-  const filteredHabits = mockHabits.filter(habit => {
+  const filteredHabits = habits.filter((habit: Habit) => {
     if (activeTab === "all") return true;
     return habit.frequency === activeTab;
   });
 
-  // Calculate stats for motivational messages
-  const today = new Date().toISOString().split('T')[0];
-  const completedToday = mockCompletions.filter(c => c.completionDate === today).length;
-  const dailyHabits = mockHabits.filter(h => h.frequency === "daily");
-  const maxStreak = Math.max(...mockHabits.map(habit => {
-    // Simple streak calculation for mock data
-    const habitCompletions = mockCompletions.filter(c => c.habitId === habit.id);
-    return habitCompletions.length;
-  }), 0);
-
-  const handleAddHabit = (data: any) => {
-    console.log("Adding habit:", data);
-    // TODO: Implement API call
-    setShowAddForm(false);
+  const handleAddHabit = (data: InsertHabit) => {
+    createHabitMutation.mutate(data);
   };
 
   const handleToggleCompletion = (habitId: string, date: string, completed: boolean) => {
-    console.log("Toggle completion:", { habitId, date, completed });
-    // TODO: Implement API call
+    toggleCompletionMutation.mutate({ habitId, date, completed });
   };
 
   const handleDeleteHabit = (habitId: string) => {
-    console.log("Delete habit:", habitId);
-    // TODO: Implement API call
+    deleteHabitMutation.mutate(habitId);
   };
 
   const handleEditHabit = (habit: Habit) => {
-    console.log("Edit habit:", habit);
     // TODO: Implement edit functionality
+    console.log("Edit habit:", habit);
   };
+
+  // Loading states
+  if (habitsLoading || statsLoading) {
+    return (
+      <div className="min-h-screen bg-background">
+        <div className="max-w-4xl mx-auto p-6 space-y-6">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="h-4 w-96" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+          </div>
+          <div className="space-y-4">
+            <Skeleton className="h-32" />
+            <Skeleton className="h-32" />
+            <Skeleton className="h-32" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -106,9 +195,9 @@ export default function Dashboard() {
 
         {/* Motivational Message */}
         <MotivationalMessage
-          streakCount={maxStreak}
-          completedToday={completedToday}
-          totalHabits={dailyHabits.length}
+          streakCount={(stats as any)?.maxStreak || 0}
+          completedToday={(stats as any)?.completedToday || 0}
+          totalHabits={(stats as any)?.dailyHabits || 0}
         />
 
         {/* Stats Cards */}
@@ -120,7 +209,7 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold" data-testid="stats-today-progress">
-                {completedToday}/{dailyHabits.length}
+                {(stats as any)?.completedToday || 0}/{(stats as any)?.dailyHabits || 0}
               </div>
               <p className="text-xs text-muted-foreground">
                 habits completed today
@@ -135,7 +224,7 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold" data-testid="stats-streak">
-                {maxStreak}
+                {(stats as any)?.maxStreak || 0}
               </div>
               <p className="text-xs text-muted-foreground">
                 days in a row
@@ -149,7 +238,7 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold" data-testid="stats-total-habits">
-                {mockHabits.length}
+                {(stats as any)?.totalHabits || 0}
               </div>
               <p className="text-xs text-muted-foreground">
                 active habits
@@ -180,7 +269,7 @@ export default function Dashboard() {
         {showAddForm && (
           <AddHabitForm 
             onSubmit={handleAddHabit}
-            isLoading={false}
+            isLoading={createHabitMutation.isPending}
           />
         )}
 
@@ -195,11 +284,11 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           ) : (
-            filteredHabits.map((habit) => (
+            filteredHabits.map((habit: Habit) => (
               <HabitCard
                 key={habit.id}
                 habit={habit}
-                completions={mockCompletions}
+                completions={completions}
                 onToggleCompletion={handleToggleCompletion}
                 onDelete={handleDeleteHabit}
                 onEdit={handleEditHabit}
