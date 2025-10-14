@@ -74,7 +74,7 @@ export default function Dashboard() {
       if (!response.ok) {
         throw new Error("Failed to delete habit");
       }
-      return response.json();
+      return true; // DELETE returns 204 No Content
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/habits-with-completions"] });
@@ -117,7 +117,7 @@ export default function Dashboard() {
         if (!response.ok) {
           throw new Error("Failed to delete completion");
         }
-        return response.json();
+        return true; // DELETE returns 204 No Content
       }
     },
     onSuccess: () => {
