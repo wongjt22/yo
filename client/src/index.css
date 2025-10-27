@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --background: hsl(0, 0%, 98%);
+  --background: hsl(330, 20%, 95%);
   --foreground: hsl(220, 15%, 20%);
   --card: hsl(0, 0%, 100%);
   --card-foreground: hsl(220, 15%, 20%);
@@ -35,7 +35,7 @@
 }
 
 .dark {
-  --background: hsl(220, 15%, 12%);
+  --background: hsl(330, 15%, 15%);
   --foreground: hsl(0, 0%, 90%);
   --card: hsl(220, 12%, 18%);
   --card-foreground: hsl(0, 0%, 90%);
